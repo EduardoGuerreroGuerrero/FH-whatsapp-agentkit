@@ -19,6 +19,7 @@ negocio:
       - "DiDi Food"
       - "Rappi"
     pagos:
+      - "Efectivo"
       - "Nequi"
       - "Llave"
 
