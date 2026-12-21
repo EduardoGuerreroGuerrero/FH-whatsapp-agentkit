@@ -300,13 +300,16 @@ def _variantes_nombre(nombre: str) -> list[str]:
     return variantes
 
 
-def _extraer_cantidad(segmento: str) -> int:
-    m_num = re.search(r"(?:^|\s)(\d{1,2})\s*x?(?:\s|$)", segmento)
+def _extraer_cantidad(prefijo: str, sufijo: str = "") -> int:
+    m_num = re.search(r"(?:^|\s)(\d{1,2})\s*x?(?:\s|$)", prefijo)
     if m_num:
         return max(1, int(m_num.group(1)))
     for palabra, valor in _PALABRAS_CANTIDAD.items():
-        if re.search(rf"(?:^|\s){palabra}(?:\s|$)", segmento):
+        if re.search(rf"(?:^|\s){palabra}(?:\s|$)", prefijo):
             return valor
+    m_suf = re.search(r"(?:^|\s)x\s*(\d{1,2})(?:\s|$)", sufijo)
+    if m_suf:
+        return max(1, int(m_suf.group(1)))
     return 1
 
 
@@ -445,14 +448,19 @@ def resolver_items_catalogo(texto_pedido: str, catalogo: dict[str, Any] | None) 
         if not seg:
             continue
         prod_match = None
+        match_obj = None
         for pat, prod in candidatos:
-            if re.search(rf"(?:^|\s){re.escape(pat)}(?:\s|$)", seg):
+            m = re.search(rf"(?:^|\s){re.escape(pat)}(?:\s|$)", seg)
+            if m:
                 prod_match = prod
+                match_obj = m
                 break
-        if not prod_match:
+        if not prod_match or not match_obj:
             return []
 
-        cantidad = _extraer_cantidad(seg)
+        prefijo = seg[: match_obj.start()].strip()
+        sufijo = seg[match_obj.end() :].strip()
+        cantidad = _extraer_cantidad(prefijo, sufijo)
         bolas = int(prod_match.get("bolas") or 0)
         sabores_ids = _extraer_sabores(seg, sabores, bolas)
         if bolas > 0 and len(sabores_ids) != bolas:
