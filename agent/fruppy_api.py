@@ -307,7 +307,7 @@ def _extraer_cantidad(prefijo: str, sufijo: str = "") -> int:
     for palabra, valor in _PALABRAS_CANTIDAD.items():
         if re.search(rf"(?:^|\s){palabra}(?:\s|$)", prefijo):
             return valor
-    m_suf = re.search(r"(?:^|\s)x\s*(\d{1,2})(?:\s|$)", sufijo)
+    m_suf = re.search(r"(?:^|\s)x\s*(\d{1,2})(?:\s|$)", sufijo) or re.match(r"^[:\-\s]*(\d{1,2})\s*$", sufijo)
     if m_suf:
         return max(1, int(m_suf.group(1)))
     return 1
