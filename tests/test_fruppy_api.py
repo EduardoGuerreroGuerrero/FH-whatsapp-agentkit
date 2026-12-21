@@ -273,3 +273,30 @@ def test_compras_repetidas_generan_idempotency_key_distinta():
     enviar_pedido_confirmado_al_pos(dict(pedido), client=client, idempotency_key="wamid.1")
     assert claves[0] != claves[1]
     assert claves[0] == claves[2]
+
+
+def test_rechaza_url_http_no_local_y_casos_borde_catalogo():
+    assert not FruppyPosClient(base_url="http://pos.fruppy.com", token="frp_ok", enabled=True).activo
+    assert FruppyPosClient(base_url="https://pos.fruppy.com", token="frp_ok", enabled=True).activo
+    assert FruppyPosClient(base_url="http://localhost:8000", token="frp_ok", enabled=True).activo
+
+    # "y" de sabores + "y" de segundo producto
+    items = resolver_items_catalogo("un helado doble de fresa y chocolate y una malteada", _CATALOGO_DEMO)
+    assert len(items) == 2
+    assert items[0]["sku"] == "HEL-DOBLE"
+    assert items[0]["sabores"] == ["s-fresa", "s-choco"]
+    assert items[1]["sku"] == "MAL-CLASICA"
+
+    # Número de bolas no debe interpretarse como cantidad de unidades
+    items_bolas = resolver_items_catalogo("un helado doble con 2 bolas de fresa", _CATALOGO_DEMO)
+    assert len(items_bolas) == 1
+    assert items_bolas[0]["cantidad"] == 1
+
+    # Sabor no reconocido no se sustituye silenciosamente
+    assert (
+        normalizar_items_extraidos(
+            [{"sku": "HEL-DOBLE", "cantidad": 1, "sabores": ["fresa", "pistacho"]}],
+            _CATALOGO_DEMO,
+        )
+        == []
+    )

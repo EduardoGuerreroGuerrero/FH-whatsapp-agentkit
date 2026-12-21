@@ -375,12 +375,15 @@ def normalizar_items_extraidos(
         sabores_ids: list[str] = []
         for s in item.get("sabores") or []:
             s_str = str(s).strip()
+            if not s_str:
+                continue
             if s_str in sabor_ids_validos:
                 sabores_ids.append(s_str)
             else:
                 sid = sabor_por_nombre.get(_normalizar_texto(s_str))
-                if sid:
-                    sabores_ids.append(sid)
+                if not sid:
+                    return []
+                sabores_ids.append(sid)
         if bolas > 0 and sabores_ids and len(sabores_ids) < bolas:
             sabores_ids.extend([sabores_ids[-1]] * (bolas - len(sabores_ids)))
         if bolas > 0:
