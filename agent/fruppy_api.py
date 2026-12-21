@@ -424,11 +424,23 @@ def resolver_items_catalogo(texto_pedido: str, catalogo: dict[str, Any] | None) 
             candidatos.append((var, p))
     candidatos.sort(key=lambda par: len(par[0]), reverse=True)
 
-    # Dividir en cláusulas: separa por "y" solo cuando la subparte siguiente contiene un producto,
-    # evitando partir "fresa y chocolate" y conservando "helado doble de fresa y chocolate y una malteada".
+    # Dividir en cláusulas: separa por "y" y solo vuelve a unir la subparte siguiente cuando
+    # corresponde únicamente a sabores (p. ej. "fresa y chocolate"), nunca un producto no reconocido.
+    nombres_sabores = {_normalizar_texto(str(s.get("nombre") or "")) for s in sabores if s.get("nombre")}
+    palabras_inicio_item = set(_PALABRAS_CANTIDAD.keys()) | {"un", "una"}
+
     def _tiene_producto(texto: str) -> bool:
         norm = _normalizar_texto(texto)
         return any(re.search(rf"(?:^|\s){re.escape(pat)}(?:\s|$)", norm) for pat, _ in candidatos)
+
+    def _es_solo_continuacion_sabor(texto: str) -> bool:
+        norm = _normalizar_texto(texto)
+        if not norm or re.match(r"^\d", norm):
+            return False
+        primera = norm.split()[0]
+        if primera in palabras_inicio_item:
+            return False
+        return any(s and s in norm for s in nombres_sabores)
 
     partes_brutas = [p.strip() for p in re.split(r"[,;\n+]+", texto_pedido) if p.strip()]
     segmentos: list[str] = []
@@ -439,7 +451,7 @@ def resolver_items_catalogo(texto_pedido: str, catalogo: dict[str, Any] | None) 
             continue
         agrupadas: list[str] = []
         for sp in subpartes:
-            if agrupadas and not _tiene_producto(sp):
+            if agrupadas and not _tiene_producto(sp) and _es_solo_continuacion_sabor(sp):
                 agrupadas[-1] = f"{agrupadas[-1]} y {sp}"
             else:
                 agrupadas.append(sp)

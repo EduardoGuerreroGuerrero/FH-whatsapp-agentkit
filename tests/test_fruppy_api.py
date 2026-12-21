@@ -292,6 +292,15 @@ def test_rechaza_url_http_no_local_y_casos_borde_catalogo():
     assert len(items_bolas) == 1
     assert items_bolas[0]["cantidad"] == 1
 
+    # Cantidad al final del producto sin "x"
+    items_suf = resolver_items_catalogo("Malteadas: 2", _CATALOGO_DEMO)
+    assert len(items_suf) == 1
+    assert items_suf[0]["sku"] == "MAL-CLASICA"
+    assert items_suf[0]["cantidad"] == 2
+
+    # Un producto no reconocido unido por "y" rechaza el pedido en vez de omitirlo
+    assert resolver_items_catalogo("una malteada y dos mini-parfaits", _CATALOGO_DEMO) == []
+
     # Sabor no reconocido no se sustituye silenciosamente
     assert (
         normalizar_items_extraidos(
