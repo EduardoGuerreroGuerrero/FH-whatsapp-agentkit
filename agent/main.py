@@ -32,7 +32,12 @@ from agent.memory import (
     pedido_ya_notificado,
     vincular_identidad,
 )
-from agent.pedidos import construir_texto_notificacion, obtener_numero_preparador, resumen_para_dedup
+from agent.pedidos import (
+    construir_texto_notificacion,
+    enviar_pedido_confirmado_al_pos,
+    obtener_numero_preparador,
+    resumen_para_dedup,
+)
 from agent.providers import obtener_proveedor
 from agent.providers.base import MensajeEntrante
 
@@ -191,7 +196,7 @@ async def procesar_mensaje(msg: MensajeEntrante):
             logger.info(f"Respuesta enviada a {msg.identidad}: {respuesta}")
 
             if pedido:
-                await notificar_pedido_al_preparador(msg, pedido)
+                await registrar_y_notificar_pedido(msg, pedido)
 
         except Exception as e:  # noqa: BLE001
             logger.exception(f"Error procesando el mensaje de {msg.identidad}: {e}")
@@ -202,6 +207,43 @@ async def procesar_mensaje(msg: MensajeEntrante):
                 )
             except Exception:  # noqa: BLE001
                 logger.error("Tampoco se pudo avisarle al cliente del error")
+
+
+async def registrar_y_notificar_pedido(msg: MensajeEntrante, pedido: dict):
+    """
+    Flujo F5: intenta registrar el pedido real en Fruppy POS (`bot-api` -> `orders`).
+    Si el POS lo recibe y el agente local de impresión está en línea, ahorra el mensaje
+    de WhatsApp al preparador (C13). Si `FRUPPY_POS_API_ENABLED` está apagado, falla el
+    envío al POS o el agente local está fuera de línea, mantiene el aviso por WhatsApp
+    al preparador como respaldo.
+    """
+    from agent.fruppy_api import obtener_pos_client
+
+    resumen = resumen_para_dedup(
+        {k: v for k, v in pedido.items() if k not in {"items_pos", "pos_numero"}}
+    )
+    if await pedido_ya_notificado(msg.identidad, resumen):
+        return
+
+    res_pos = await asyncio.to_thread(
+        enviar_pedido_confirmado_al_pos,
+        pedido,
+        msg.telefono,
+        idempotency_key=msg.mensaje_id or None,
+    )
+    if res_pos:
+        logger.info(
+            "Pedido de %s registrado en Fruppy POS (numero=%s, id=%s)",
+            msg.identidad,
+            res_pos.get("numero"),
+            res_pos.get("id"),
+        )
+        estado = await asyncio.to_thread(obtener_pos_client().estado_tienda)
+        if isinstance(estado, dict) and estado.get("agente_en_linea"):
+            await marcar_pedido_notificado(msg.identidad, resumen)
+            return
+
+    await notificar_pedido_al_preparador(msg, pedido)
 
 
 async def notificar_pedido_al_preparador(msg: MensajeEntrante, pedido: dict):

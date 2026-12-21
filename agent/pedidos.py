@@ -10,9 +10,11 @@ Import local de agent.brain dentro de las funciones (no arriba del archivo): bra
 importa cosas de este modulo, e importarse mutuamente arriba rompe con ImportError.
 """
 
+import hashlib
 import json
 import logging
 import re
+import uuid
 
 from agent.tools import cargar_info_negocio
 
@@ -30,7 +32,7 @@ CAMPOS_REQUERIDOS: dict[str, str] = {
 _VALORES_VACIOS = {"", "null", "none", "no especificado", "no disponible", "n/a", "desconocido"}
 
 _PROMPT_EXTRACCION = """Lee la conversacion entre un cliente y el negocio y extrae, si aparecen,
-estos datos del pedido. Responde UNICAMENTE un JSON valido con exactamente estas 6 claves,
+estos datos del pedido. Responde UNICAMENTE un JSON valido con estas claves,
 sin texto adicional, sin markdown, sin explicaciones:
 
 {{
@@ -41,7 +43,9 @@ sin texto adicional, sin markdown, sin explicaciones:
   "telefono": "numero de telefono de contacto, o null si no lo dio",
   "valor_producto": numero entero (pesos colombianos, sin puntos ni simbolo de pesos) con la
     suma del valor de los productos pedidos, calculado con el menu de abajo, o null si no se
-    puede calcular
+    puede calcular,
+  "items": lista opcional de objetos [{{"sku": "SKU_DEL_MENU", "cantidad": 1, "sabores": ["nombre sabor"]}}]
+    cuando el menu incluya SKUs; si no hay SKUs, []
 }}
 
 Menu y precios del negocio (usalo unicamente para calcular "valor_producto"):
@@ -58,11 +62,19 @@ JSON:"""
 
 def _obtener_menu_texto() -> str:
     """
-    Extrae la seccion del menu (con precios) del system prompt, para que la extraccion de
-    pedidos pueda calcular el valor de los productos. Si el prompt no tiene esas marcas
-    (p. ej. otro negocio con el prompt editado), devuelve vacio y el LLM simplemente no
-    calcula "valor_producto".
+    Si `FRUPPY_POS_API_ENABLED=1`, usa el catálogo en vivo del POS (`GET /bot-api/catalog`)
+    para incluir SKUs, precios exactos y disponibilidad actual. Si está apagado o falla la red,
+    usa la sección del menú en `config/prompts.yaml` como respaldo.
     """
+    from agent.fruppy_api import formatear_catalogo_para_prompt, obtener_pos_client
+
+    client = obtener_pos_client()
+    if client.activo:
+        catalogo = client.obtener_catalogo()
+        texto_pos = formatear_catalogo_para_prompt(catalogo)
+        if texto_pos:
+            return texto_pos
+
     from agent.brain import cargar_system_prompt  # import local: ver docstring del modulo
 
     system_prompt = cargar_system_prompt()
@@ -213,3 +225,94 @@ def obtener_numero_preparador() -> str | None:
 def resumen_para_dedup(pedido: dict) -> str:
     """Representacion estable del pedido, para no notificar el mismo pedido dos veces."""
     return json.dumps(pedido, sort_keys=True, ensure_ascii=False)
+
+
+def cotizar_pedido_en_pos(pedido: dict, client=None) -> tuple[list[dict] | None, int | None]:
+    """
+    Resuelve los ítems del pedido contra el catálogo vivo del POS y consulta `POST /quote`
+    para obtener una cotización determinista del servidor (reemplazando el cálculo del LLM).
+    Si el flag está apagado o la red falla, retorna `(None, None)` sin romper el flujo.
+    """
+    from agent.fruppy_api import normalizar_items_extraidos, obtener_pos_client, resolver_items_catalogo
+
+    pos = client or obtener_pos_client()
+    if not pos.activo:
+        return None, None
+    catalogo = pos.obtener_catalogo()
+    if not catalogo:
+        return None, None
+
+    items = normalizar_items_extraidos(pedido.get("items"), catalogo)
+    if not items:
+        items = resolver_items_catalogo(str(pedido.get("pedido") or ""), catalogo)
+    if not items:
+        return None, None
+
+    try:
+        cotizacion = pos.cotizar(items, canal="whatsapp", tipo="domicilio")
+        if isinstance(cotizacion, dict):
+            subtotal = cotizacion.get("subtotal") or cotizacion.get("total")
+            if subtotal is not None:
+                valor = int(subtotal)
+                pedido["items_pos"] = items
+                pedido["valor_producto"] = valor
+                return items, valor
+    except Exception as exc:
+        logger.warning("No se pudo cotizar en el POS (se mantiene estimacion local): %s", exc)
+    pedido.pop("items_pos", None)
+    return None, None
+
+
+def enviar_pedido_confirmado_al_pos(
+    pedido: dict,
+    telefono_cliente: str | None = None,
+    items_sku: list[dict] | None = None,
+    client=None,
+    idempotency_key: str | None = None,
+) -> dict | None:
+    """
+    Si FRUPPY_POS_API_ENABLED=1, resuelve los ítems contra el catálogo del POS (usando
+    `items_sku`, `pedido["items_pos"]`, `pedido["items"]` o el texto libre de `pedido["pedido"]`)
+    y registra el pedido real en `orders` vía `bot-api` (`POST /orders` → `pedido_crear`).
+    Si el flag está apagado, no hay ítems resolubles o falla la red, retorna None sin romper
+    el respaldo de notificación por WhatsApp.
+    """
+    from agent.fruppy_api import normalizar_items_extraidos, obtener_pos_client, resolver_items_catalogo
+
+    pos = client or obtener_pos_client()
+    if not pos.activo:
+        return None
+
+    items = items_sku or pedido.get("items_pos")
+    if not items:
+        catalogo = pos.obtener_catalogo()
+        items = normalizar_items_extraidos(pedido.get("items"), catalogo) or resolver_items_catalogo(
+            str(pedido.get("pedido") or ""),
+            catalogo,
+        )
+    if not items:
+        logger.warning("Pedido confirmado sin ítems mapeables al catálogo POS: %r", pedido.get("pedido"))
+        return None
+
+    tel = pedido.get("telefono") or telefono_cliente
+    if idempotency_key:
+        idem_key = f"wa-{hashlib.sha256(str(idempotency_key).encode('utf-8')).hexdigest()[:16]}"
+    else:
+        idem_key = f"wa-{uuid.uuid4().hex[:16]}"
+
+    try:
+        res = pos.crear_pedido(
+            items=items,
+            tipo="domicilio",
+            cliente_nombre=pedido.get("nombre"),
+            cliente_telefono=tel,
+            direccion=pedido.get("direccion"),
+            notas=f"Medio de pago: {pedido.get('medio_pago', '?')} | Detalle: {pedido.get('pedido', '')}",
+            idempotency_key=idem_key,
+        )
+        if isinstance(res, dict) and res.get("numero"):
+            pedido["pos_numero"] = res["numero"]
+        return res
+    except Exception as exc:
+        logger.warning("No se pudo enviar el pedido al POS (se mantiene respaldo WhatsApp): %s", exc)
+        return None

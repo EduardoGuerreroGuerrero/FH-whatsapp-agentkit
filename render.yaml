@@ -19,9 +19,19 @@ services:
       - key: WHATSAPP_PROVIDER
         value: meta
       - key: META_VERIFY_TOKEN
-        value: fruppy-helados-2026
+        sync: false
       - key: META_API_VERSION
         value: v25.0
+      - key: FRUPPY_POS_API_ENABLED
+        value: "0"
+      - key: FRUPPY_POS_API_URL
+        sync: false
+      - key: FRUPPY_POS_API_TOKEN
+        sync: false
+      - key: FRUPPY_LOYALTY_API_URL
+        sync: false
+      - key: FRUPPY_LOYALTY_API_KEY
+        sync: false
       # ── Secretos: llenar en el dashboard de Render ──────────
       - key: GEMINI_API_KEY
         sync: false

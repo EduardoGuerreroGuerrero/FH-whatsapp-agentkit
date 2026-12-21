@@ -60,3 +60,32 @@ def buscar_en_knowledge(consulta: str) -> str:
     if resultados:
         return "\n---\n".join(resultados)
     return "No encontre informacion especifica sobre eso en mis archivos."
+
+
+def consultar_catalogo_pos() -> dict | None:
+    """Consulta el catalogo en vivo de Fruppy POS si FRUPPY_POS_API_ENABLED=1."""
+    from agent.fruppy_api import FruppyPosClient
+
+    return FruppyPosClient().obtener_catalogo()
+
+
+def cotizar_con_pos(items: list[dict], tipo: str = "domicilio") -> dict | None:
+    """Cotiza deterministamente por SKU usando `bot-api` del POS."""
+    from agent.fruppy_api import FruppyPosClient
+
+    return FruppyPosClient().cotizar(items, canal="whatsapp", tipo=tipo)
+
+
+def enviar_pedido_al_pos(**kwargs) -> dict | None:
+    """Registra un pedido de WhatsApp en el POS en estado `por_confirmar`."""
+    from agent.fruppy_api import FruppyPosClient
+
+    return FruppyPosClient().crear_pedido(**kwargs)
+
+
+def reportar_incidencia_al_pos(**kwargs) -> dict | None:
+    """Registra un reclamo o incidencia (WhatsApp, Rappi o DiDi) en el POS."""
+    from agent.fruppy_api import FruppyPosClient
+
+    return FruppyPosClient().crear_incidencia(**kwargs)
+

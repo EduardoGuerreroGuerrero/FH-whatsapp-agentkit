@@ -601,6 +601,7 @@ async def generar_respuesta_completa(
         from agent.pedidos import (
             campos_faltantes,
             construir_resumen_para_cliente,
+            cotizar_pedido_en_pos,
             extraer_datos_pedido,
             mensaje_pidiendo_faltantes,
             texto_valor_producto,
@@ -614,6 +615,7 @@ async def generar_respuesta_completa(
                 # un pedido a medias.
                 return mensaje_pidiendo_faltantes(faltantes), True, None
 
+            cotizar_pedido_en_pos(pedido)
             medio_pago = (pedido.get("medio_pago") or "").lower()
             es_transferencia = "transfer" in medio_pago or "nequi" in medio_pago
             valor_producto = texto_valor_producto(pedido)
@@ -682,6 +684,18 @@ async def generar_respuesta_completa(
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=mensaje)]))
 
     system_prompt = cargar_system_prompt()
+    from agent.fruppy_api import formatear_catalogo_para_prompt, obtener_pos_client
+
+    pos_client = obtener_pos_client()
+    if pos_client.activo:
+        catalogo_vivo = formatear_catalogo_para_prompt(pos_client.obtener_catalogo())
+        if catalogo_vivo:
+            system_prompt = (
+                f"{system_prompt}\n\n## Disponibilidad actual del POS (fuente de verdad)\n"
+                f"Usa exclusivamente los productos y sabores listados aquí como disponibles hoy; "
+                f"si un sabor o producto no aparece, indica amablemente que está agotado.\n"
+                f"{catalogo_vivo}"
+            )
 
     try:
         respuesta = await _llamar_modelo(contents, system_prompt, MAX_TOKENS)
