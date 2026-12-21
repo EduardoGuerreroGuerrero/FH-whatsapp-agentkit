@@ -38,6 +38,13 @@ def normalizar_telefono_co(raw: str | None) -> str | None:
     return None
 
 
+def _es_url_segura(url: str) -> bool:
+    u = url.strip().lower()
+    if u.startswith("https://"):
+        return True
+    return u.startswith(("http://localhost", "http://127.0.0.1"))
+
+
 def _http_json(
     url: str,
     *,
@@ -46,6 +53,8 @@ def _http_json(
     payload: dict[str, Any] | None = None,
     timeout: float = 8.0,
 ) -> dict[str, Any]:
+    if not _es_url_segura(url):
+        raise ValueError("FRUPPY_POS_API_URL debe usar HTTPS")
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(
         url,
@@ -74,7 +83,7 @@ class FruppyPosClient:
 
     @property
     def activo(self) -> bool:
-        return bool(self.enabled and self.base_url and self.token)
+        return bool(self.enabled and self.base_url and _es_url_segura(self.base_url) and self.token)
 
     def _headers(self) -> dict[str, str]:
         return {"X-Fruppy-Token": self.token}
