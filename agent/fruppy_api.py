@@ -418,15 +418,26 @@ def resolver_items_catalogo(texto_pedido: str, catalogo: dict[str, Any] | None) 
             candidatos.append((var, p))
     candidatos.sort(key=lambda par: len(par[0]), reverse=True)
 
-    # Dividir en cláusulas (evitando partir "fresa y chocolate" cuando no hay otro producto tras "y").
+    # Dividir en cláusulas: separa por "y" solo cuando la subparte siguiente contiene un producto,
+    # evitando partir "fresa y chocolate" y conservando "helado doble de fresa y chocolate y una malteada".
+    def _tiene_producto(texto: str) -> bool:
+        norm = _normalizar_texto(texto)
+        return any(re.search(rf"(?:^|\s){re.escape(pat)}(?:\s|$)", norm) for pat, _ in candidatos)
+
     partes_brutas = [p.strip() for p in re.split(r"[,;\n+]+", texto_pedido) if p.strip()]
     segmentos: list[str] = []
     for parte in partes_brutas:
-        subpartes = re.split(r"\s+y\s+", parte, flags=re.IGNORECASE)
-        if len(subpartes) > 1 and all(any(pat in _normalizar_texto(sp) for pat, _ in candidatos) for sp in subpartes):
-            segmentos.extend(sp.strip() for sp in subpartes if sp.strip())
-        else:
+        subpartes = [sp.strip() for sp in re.split(r"\s+y\s+", parte, flags=re.IGNORECASE) if sp.strip()]
+        if len(subpartes) <= 1:
             segmentos.append(parte)
+            continue
+        agrupadas: list[str] = []
+        for sp in subpartes:
+            if agrupadas and not _tiene_producto(sp):
+                agrupadas[-1] = f"{agrupadas[-1]} y {sp}"
+            else:
+                agrupadas.append(sp)
+        segmentos.extend(agrupadas)
 
     resueltos: list[dict[str, Any]] = []
     for seg_raw in segmentos:
