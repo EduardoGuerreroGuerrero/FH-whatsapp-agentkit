@@ -67,7 +67,7 @@ def respuesta_para(tipo: str, registrada: bool) -> str:
     if not registrada:
         return (
             f"Recibimos tu solicitud para {accion} 🙏 En este momento no pude registrarla en el sistema; "
-            "por favor escríbenos al 3045686743 o a fruppyhelados@outlook.com y la atendemos. "
+            "por favor escríbenos al 3045686743 o a info@fruppyhelados.com y la atendemos. "
             f"Política: {URL_POLITICA}"
         )
     return (
