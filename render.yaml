@@ -22,6 +22,13 @@ services:
         value: fruppy-helados-2026
       - key: META_API_VERSION
         value: v25.0
+      # Fruppy POS (pedidos de WhatsApp a la bandeja del POS y solicitudes de datos)
+      - key: FRUPPY_POS_API_ENABLED
+        value: "1"
+      - key: FRUPPY_POS_API_URL
+        value: https://gfmcqgjnvepombtkjprb.supabase.co/functions/v1/bot-api
+      - key: FRUPPY_POS_API_TOKEN
+        sync: false
       # ── Secretos: llenar en el dashboard de Render ──────────
       - key: GEMINI_API_KEY
         sync: false

@@ -32,7 +32,13 @@ from agent.memory import (
     pedido_ya_notificado,
     vincular_identidad,
 )
-from agent.pedidos import construir_texto_notificacion, obtener_numero_preparador, resumen_para_dedup
+from agent.datos_personales import detectar_solicitud, respuesta_para
+from agent.pedidos import (
+    construir_texto_notificacion,
+    enviar_pedido_confirmado_al_pos,
+    obtener_numero_preparador,
+    resumen_para_dedup,
+)
 from agent.providers import obtener_proveedor
 from agent.providers.base import MensajeEntrante
 
@@ -169,6 +175,10 @@ async def procesar_mensaje(msg: MensajeEntrante):
                 # Audio, imagen, sticker, ubicacion: el modelo no los procesa, pero dejar al
                 # cliente sin respuesta es peor que decirle que solo se lee texto.
                 respuesta, es_respuesta_real = obtener_mensaje_tipo_no_soportado(), False
+            elif tipo_solicitud := detectar_solicitud(msg.texto):
+                # Derechos del titular (Ley 1581): respuesta fija y registro en el POS.
+                registrada = await registrar_solicitud_datos(msg, tipo_solicitud)
+                respuesta, es_respuesta_real = respuesta_para(tipo_solicitud, registrada), True
             else:
                 historial = await obtener_historial(msg.identidad)
                 respuesta, es_respuesta_real, pedido = await generar_respuesta_completa(
@@ -191,7 +201,7 @@ async def procesar_mensaje(msg: MensajeEntrante):
             logger.info(f"Respuesta enviada a {msg.identidad}: {respuesta}")
 
             if pedido:
-                await notificar_pedido_al_preparador(msg, pedido)
+                await registrar_y_notificar_pedido(msg, pedido)
 
         except Exception as e:  # noqa: BLE001
             logger.exception(f"Error procesando el mensaje de {msg.identidad}: {e}")
@@ -202,6 +212,43 @@ async def procesar_mensaje(msg: MensajeEntrante):
                 )
             except Exception:  # noqa: BLE001
                 logger.error("Tampoco se pudo avisarle al cliente del error")
+
+
+async def registrar_y_notificar_pedido(msg: MensajeEntrante, pedido: dict):
+    """
+    Flujo F5: intenta registrar el pedido real en Fruppy POS (`bot-api` -> `orders`).
+    Si el POS lo recibe y el agente local de impresión está en línea, ahorra el mensaje
+    de WhatsApp al preparador (C13). Si `FRUPPY_POS_API_ENABLED` está apagado, falla el
+    envío al POS o el agente local está fuera de línea, mantiene el aviso por WhatsApp
+    al preparador como respaldo.
+    """
+    from agent.fruppy_api import obtener_pos_client
+
+    resumen = resumen_para_dedup(
+        {k: v for k, v in pedido.items() if k not in {"items_pos", "pos_numero"}}
+    )
+    if await pedido_ya_notificado(msg.identidad, resumen):
+        return
+
+    res_pos = await asyncio.to_thread(
+        enviar_pedido_confirmado_al_pos,
+        pedido,
+        msg.telefono,
+        idempotency_key=msg.mensaje_id or None,
+    )
+    if res_pos:
+        logger.info(
+            "Pedido de %s registrado en Fruppy POS (numero=%s, id=%s)",
+            msg.identidad,
+            res_pos.get("numero"),
+            res_pos.get("id"),
+        )
+        estado = await asyncio.to_thread(obtener_pos_client().estado_tienda)
+        if isinstance(estado, dict) and estado.get("agente_en_linea"):
+            await marcar_pedido_notificado(msg.identidad, resumen)
+            return
+
+    await notificar_pedido_al_preparador(msg, pedido)
 
 
 async def notificar_pedido_al_preparador(msg: MensajeEntrante, pedido: dict):
@@ -215,6 +262,7 @@ async def notificar_pedido_al_preparador(msg: MensajeEntrante, pedido: dict):
         resumen = resumen_para_dedup(pedido)
         if await pedido_ya_notificado(msg.identidad, resumen):
             return
+
 
         numero_preparador = obtener_numero_preparador()
         if not numero_preparador:
@@ -235,3 +283,28 @@ async def notificar_pedido_al_preparador(msg: MensajeEntrante, pedido: dict):
             logger.error(f"No se pudo notificar el pedido de {msg.identidad} al preparador")
     except Exception as e:  # noqa: BLE001
         logger.exception(f"Error notificando el pedido de {msg.identidad} al preparador: {e}")
+
+
+async def registrar_solicitud_datos(msg: MensajeEntrante, tipo: str) -> bool:
+    """
+    Guarda en Fruppy POS la solicitud de habeas data. "politica" no se registra.
+    Devuelve True si quedo registrada (o si no hacia falta registrarla).
+    """
+    if tipo == "politica":
+        return True
+    from agent.fruppy_api import FruppyPosClient
+
+    client = FruppyPosClient()
+    if not client.activo:
+        logger.warning(f"Solicitud de datos ({tipo}) de {msg.identidad} sin POS configurado")
+        return False
+    detalle = f"WhatsApp: {msg.texto[:300]}" + ("" if msg.telefono else f" | BSUID {msg.bsuid}")
+    try:
+        await asyncio.to_thread(
+            lambda: client.crear_solicitud_datos(tipo=tipo, telefono=msg.telefono, detalle=detalle)
+        )
+        logger.info(f"Solicitud de datos ({tipo}) de {msg.identidad} registrada en el POS")
+        return True
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"No se pudo registrar la solicitud de datos de {msg.identidad}: {e}")
+        return False

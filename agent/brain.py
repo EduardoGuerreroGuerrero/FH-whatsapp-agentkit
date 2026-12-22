@@ -6,6 +6,7 @@ Logica de IA del agente. Lee el system prompt de config/prompts.yaml y genera la
 respuestas con la API gratuita de Google Gemini (google-genai).
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -601,6 +602,7 @@ async def generar_respuesta_completa(
         from agent.pedidos import (
             campos_faltantes,
             construir_resumen_para_cliente,
+            cotizar_pedido_en_pos,
             extraer_datos_pedido,
             mensaje_pidiendo_faltantes,
             texto_valor_producto,
@@ -614,6 +616,8 @@ async def generar_respuesta_completa(
                 # un pedido a medias.
                 return mensaje_pidiendo_faltantes(faltantes), True, None
 
+            # Red bloqueante (urllib): fuera del event loop.
+            await asyncio.to_thread(cotizar_pedido_en_pos, pedido)
             medio_pago = (pedido.get("medio_pago") or "").lower()
             es_transferencia = "transfer" in medio_pago or "nequi" in medio_pago
             valor_producto = texto_valor_producto(pedido)
@@ -682,6 +686,25 @@ async def generar_respuesta_completa(
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=mensaje)]))
 
     system_prompt = cargar_system_prompt()
+    from agent.fruppy_api import formatear_catalogo_para_prompt, obtener_pos_client
+
+    pos_client = obtener_pos_client()
+    if pos_client.activo:
+        catalogo = await asyncio.to_thread(pos_client.obtener_catalogo)
+        catalogo_vivo = formatear_catalogo_para_prompt(catalogo)
+        if catalogo_vivo:
+            # Sin sabores cargados en el inventario no se dice "agotado": se usa el menú.
+            regla_sabores = (
+                "si un sabor no aparece en la lista de sabores, indica amablemente que está agotado"
+                if (catalogo or {}).get("sabores")
+                else "para los sabores usa el menú (el inventario de sabores aún no está cargado en el POS)"
+            )
+            system_prompt = (
+                f"{system_prompt}\n\n## Disponibilidad actual del POS (fuente de verdad)\n"
+                f"Usa los productos listados aquí como disponibles hoy; si un producto no aparece, "
+                f"indica amablemente que está agotado; {regla_sabores}.\n"
+                f"{catalogo_vivo}"
+            )
 
     try:
         respuesta = await _llamar_modelo(contents, system_prompt, MAX_TOKENS)
