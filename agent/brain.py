@@ -6,6 +6,7 @@ Logica de IA del agente. Lee el system prompt de config/prompts.yaml y genera la
 respuestas con la API gratuita de Google Gemini (google-genai).
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -615,7 +616,8 @@ async def generar_respuesta_completa(
                 # un pedido a medias.
                 return mensaje_pidiendo_faltantes(faltantes), True, None
 
-            cotizar_pedido_en_pos(pedido)
+            # Red bloqueante (urllib): fuera del event loop.
+            await asyncio.to_thread(cotizar_pedido_en_pos, pedido)
             medio_pago = (pedido.get("medio_pago") or "").lower()
             es_transferencia = "transfer" in medio_pago or "nequi" in medio_pago
             valor_producto = texto_valor_producto(pedido)
@@ -688,12 +690,19 @@ async def generar_respuesta_completa(
 
     pos_client = obtener_pos_client()
     if pos_client.activo:
-        catalogo_vivo = formatear_catalogo_para_prompt(pos_client.obtener_catalogo())
+        catalogo = await asyncio.to_thread(pos_client.obtener_catalogo)
+        catalogo_vivo = formatear_catalogo_para_prompt(catalogo)
         if catalogo_vivo:
+            # Sin sabores cargados en el inventario no se dice "agotado": se usa el menú.
+            regla_sabores = (
+                "si un sabor no aparece en la lista de sabores, indica amablemente que está agotado"
+                if (catalogo or {}).get("sabores")
+                else "para los sabores usa el menú (el inventario de sabores aún no está cargado en el POS)"
+            )
             system_prompt = (
                 f"{system_prompt}\n\n## Disponibilidad actual del POS (fuente de verdad)\n"
-                f"Usa exclusivamente los productos y sabores listados aquí como disponibles hoy; "
-                f"si un sabor o producto no aparece, indica amablemente que está agotado.\n"
+                f"Usa los productos listados aquí como disponibles hoy; si un producto no aparece, "
+                f"indica amablemente que está agotado; {regla_sabores}.\n"
                 f"{catalogo_vivo}"
             )
 

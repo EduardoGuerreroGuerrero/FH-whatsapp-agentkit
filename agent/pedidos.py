@@ -18,6 +18,8 @@ import uuid
 
 from agent.tools import cargar_info_negocio
 
+VERSION_AVISO_DATOS = "2026-12-20"
+
 logger = logging.getLogger("agentkit")
 
 # Claves del pedido y como pedirlas cuando faltan.
@@ -283,32 +285,41 @@ def enviar_pedido_confirmado_al_pos(
     if not pos.activo:
         return None
 
-    items = items_sku or pedido.get("items_pos")
-    if not items:
-        catalogo = pos.obtener_catalogo()
-        items = normalizar_items_extraidos(pedido.get("items"), catalogo) or resolver_items_catalogo(
-            str(pedido.get("pedido") or ""),
-            catalogo,
-        )
-    if not items:
-        logger.warning("Pedido confirmado sin ítems mapeables al catálogo POS: %r", pedido.get("pedido"))
-        return None
-
     tel = pedido.get("telefono") or telefono_cliente
-    if idempotency_key:
-        idem_key = f"wa-{hashlib.sha256(str(idempotency_key).encode('utf-8')).hexdigest()[:16]}"
-    else:
-        idem_key = f"wa-{uuid.uuid4().hex[:16]}"
-
+    notas = f"Medio de pago: {pedido.get('medio_pago', '?')} | Detalle: {pedido.get('pedido', '')}"[:500]
+    items = items_sku or pedido.get("items_pos")
     try:
+        if not items:
+            catalogo = pos.obtener_catalogo()
+            items = normalizar_items_extraidos(pedido.get("items"), catalogo) or resolver_items_catalogo(
+                str(pedido.get("pedido") or ""),
+                catalogo,
+            )
+        if not items:
+            # El equipo lo ingresa a mano: el pedido no se pierde aunque no se pueda mapear.
+            logger.warning("Pedido confirmado sin ítems mapeables al catálogo POS: %r", pedido.get("pedido"))
+            pos.crear_incidencia(
+                descripcion=f"Pedido de WhatsApp sin convertir a productos. {notas} | Direccion: {pedido.get('direccion', '?')}"[:1000],
+                cliente_nombre=pedido.get("nombre"),
+                cliente_telefono=tel,
+            )
+            return None  # sin orden real: se mantiene el aviso por WhatsApp al preparador
+
+        if idempotency_key:
+            idem_key = f"wa-{hashlib.sha256(str(idempotency_key).encode('utf-8')).hexdigest()[:16]}"
+        else:
+            idem_key = f"wa-{uuid.uuid4().hex[:16]}"
+
         res = pos.crear_pedido(
             items=items,
             tipo="domicilio",
             cliente_nombre=pedido.get("nombre"),
             cliente_telefono=tel,
             direccion=pedido.get("direccion"),
-            notas=f"Medio de pago: {pedido.get('medio_pago', '?')} | Detalle: {pedido.get('pedido', '')}",
+            notas=notas,
             idempotency_key=idem_key,
+            # Autorización de datos (Ley 1581) que el cliente dio al confirmar el resumen.
+            consentimiento={"version_aviso": VERSION_AVISO_DATOS} if tel else None,
         )
         if isinstance(res, dict) and res.get("numero"):
             pedido["pos_numero"] = res["numero"]

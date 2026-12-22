@@ -22,15 +22,12 @@ services:
         sync: false
       - key: META_API_VERSION
         value: v25.0
+      # Fruppy POS (pedidos de WhatsApp a la bandeja del POS y solicitudes de datos)
       - key: FRUPPY_POS_API_ENABLED
-        value: "0"
+        value: "1"
       - key: FRUPPY_POS_API_URL
-        sync: false
+        value: https://gfmcqgjnvepombtkjprb.supabase.co/functions/v1/bot-api
       - key: FRUPPY_POS_API_TOKEN
-        sync: false
-      - key: FRUPPY_LOYALTY_API_URL
-        sync: false
-      - key: FRUPPY_LOYALTY_API_KEY
         sync: false
       # ── Secretos: llenar en el dashboard de Render ──────────
       - key: GEMINI_API_KEY

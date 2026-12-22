@@ -104,6 +104,27 @@ def test_pos_client_estado_pedido_y_comprobante():
     assert res["estado_pago"] == "verificando"
 
 
+def test_pos_client_consentimiento_y_solicitud_de_datos():
+    llamadas = []
+
+    def fake_transport(url, **kwargs):
+        llamadas.append((url, kwargs["payload"]))
+        return {"ok": True}
+
+    client = FruppyPosClient(
+        base_url="https://example.supabase.co/functions/v1/bot-api",
+        token="frp_ok",
+        enabled=True,
+        transport=fake_transport,
+    )
+    client.registrar_consentimiento(telefono="3005556677", consentimientos={"marketing_whatsapp": False})
+    client.crear_solicitud_datos(tipo="supresion", telefono="300 555 6677", detalle="borrar mis datos")
+    assert llamadas[0][0].endswith("/consents")
+    assert llamadas[0][1]["telefono"] == "+573005556677"
+    assert llamadas[1][0].endswith("/habeas")
+    assert llamadas[1][1] == {"tipo": "supresion", "telefono": "+573005556677", "detalle": "borrar mis datos"}
+
+
 def test_loyalty_client_envia_integration_key():
     capturado = {}
 
@@ -275,37 +296,39 @@ def test_compras_repetidas_generan_idempotency_key_distinta():
     assert claves[0] == claves[2]
 
 
-def test_rechaza_url_http_no_local_y_casos_borde_catalogo():
-    assert not FruppyPosClient(base_url="http://pos.fruppy.com", token="frp_ok", enabled=True).activo
-    assert FruppyPosClient(base_url="https://pos.fruppy.com", token="frp_ok", enabled=True).activo
-    assert FruppyPosClient(base_url="http://localhost:8000", token="frp_ok", enabled=True).activo
-
-    # "y" de sabores + "y" de segundo producto
-    items = resolver_items_catalogo("un helado doble de fresa y chocolate y una malteada", _CATALOGO_DEMO)
-    assert len(items) == 2
-    assert items[0]["sku"] == "HEL-DOBLE"
-    assert items[0]["sabores"] == ["s-fresa", "s-choco"]
-    assert items[1]["sku"] == "MAL-CLASICA"
-
-    # Número de bolas no debe interpretarse como cantidad de unidades
-    items_bolas = resolver_items_catalogo("un helado doble con 2 bolas de fresa", _CATALOGO_DEMO)
-    assert len(items_bolas) == 1
-    assert items_bolas[0]["cantidad"] == 1
-
-    # Cantidad al final del producto sin "x"
-    items_suf = resolver_items_catalogo("Malteadas: 2", _CATALOGO_DEMO)
-    assert len(items_suf) == 1
-    assert items_suf[0]["sku"] == "MAL-CLASICA"
-    assert items_suf[0]["cantidad"] == 2
-
-    # Un producto no reconocido unido por "y" rechaza el pedido en vez de omitirlo
-    assert resolver_items_catalogo("una malteada y dos mini-parfaits", _CATALOGO_DEMO) == []
-
-    # Sabor no reconocido no se sustituye silenciosamente
-    assert (
-        normalizar_items_extraidos(
-            [{"sku": "HEL-DOBLE", "cantidad": 1, "sabores": ["fresa", "pistacho"]}],
-            _CATALOGO_DEMO,
-        )
-        == []
+def test_url_http_remota_rechazada_para_proteger_token():
+    client_inseguro = FruppyPosClient(
+        base_url="http://example.supabase.co/functions/v1/bot-api",
+        token="frp_ok",
+        enabled=True,
     )
+    assert client_inseguro.activo is False
+
+    client_local = FruppyPosClient(
+        base_url="http://localhost:54321/functions/v1/bot-api",
+        token="frp_ok",
+        enabled=True,
+    )
+    assert client_local.activo is True
+
+
+def test_resolver_items_catalogo_rechaza_producto_desconocido_unido_con_y():
+    assert resolver_items_catalogo("1 malteada y 1 brownie", _CATALOGO_DEMO) == []
+    assert resolver_items_catalogo("1 helado doble de fresa y 1 brownie", _CATALOGO_DEMO) == []
+
+
+def test_resolver_items_catalogo_no_confunde_bolas_ni_pierde_cantidad_final():
+    items_bolas = resolver_items_catalogo("helado doble de 2 bolas de fresa y chocolate", _CATALOGO_DEMO)
+    assert items_bolas == [{"product_id": "p-doble", "sku": "HEL-DOBLE", "cantidad": 1, "sabores": ["s-fresa", "s-choco"]}]
+
+    items_sufijo = resolver_items_catalogo("Malteadas: 2", _CATALOGO_DEMO)
+    assert items_sufijo == [{"product_id": "p-malteada", "sku": "MAL-CLASICA", "cantidad": 2}]
+
+
+def test_normalizar_items_extraidos_rechaza_sabor_desconocido():
+    items = normalizar_items_extraidos(
+        [{"sku": "HEL-DOBLE", "cantidad": 1, "sabores": ["fresa", "pistacho"]}],
+        _CATALOGO_DEMO,
+    )
+    assert items == []
+

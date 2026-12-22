@@ -1,12 +1,11 @@
 """
-Cliente F5/F6 para conectar el bot de WhatsApp con Fruppy POS (`bot-api`) y PineappleLoyalty.
-- Despliegue gradual con feature flags:
-  - FRUPPY_POS_API_ENABLED=1 (por defecto apagado para no alterar el flujo actual)
+Cliente del bot de WhatsApp hacia Fruppy POS (Edge Function `bot-api`).
+- Variables de entorno:
+  - FRUPPY_POS_API_ENABLED=1 (apagado por defecto)
   - FRUPPY_POS_API_URL=https://<proyecto>.supabase.co/functions/v1/bot-api
-  - FRUPPY_POS_API_TOKEN=frp_...  (enviado en X-Fruppy-Token)
-  - FRUPPY_LOYALTY_API_URL=https://<app>/api/v1
-  - FRUPPY_LOYALTY_API_KEY=plk_...
-- Incluye caché en memoria con TTL para `/catalog` y respaldo silencioso ante caídas.
+  - FRUPPY_POS_API_TOKEN=frp_...  (token scope "bot", enviado en X-Fruppy-Token)
+- Caché en memoria con TTL para /catalog y respaldo silencioso ante caídas.
+- Los puntos Fruppy Club viven en el POS; el bot no los acredita.
 """
 
 from __future__ import annotations
@@ -137,6 +136,7 @@ class FruppyPosClient:
         barrio: str | None = None,
         notas: str | None = None,
         idempotency_key: str | None = None,
+        consentimiento: dict[str, Any] | bool | None = None,
     ) -> dict[str, Any] | None:
         if not self.activo:
             return None
@@ -157,6 +157,7 @@ class FruppyPosClient:
                 "notas": notas,
                 "items": items,
                 "idempotency_key": idempotency_key,
+                "consentimiento": consentimiento,
             },
         )
 
@@ -181,6 +182,40 @@ class FruppyPosClient:
             method="POST",
             headers=self._headers(),
             payload={"telefono": normalizar_telefono_co(telefono) or telefono, "comprobante_url": comprobante_url},
+        )
+
+    def registrar_consentimiento(
+        self, *, telefono: str, consentimientos: dict[str, bool], evidencia: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """Registra autorizaciones Ley 1581 (pedidos, fidelizacion, marketing_whatsapp)."""
+        if not self.activo:
+            return None
+        return self.transport(
+            f"{self.base_url}/consents",
+            method="POST",
+            headers=self._headers(),
+            payload={
+                "telefono": normalizar_telefono_co(telefono) or telefono,
+                "consentimientos": consentimientos,
+                "evidencia": evidencia or {},
+            },
+        )
+
+    def crear_solicitud_datos(
+        self, *, tipo: str, telefono: str | None = None, detalle: str | None = None
+    ) -> dict[str, Any] | None:
+        """Registra una consulta, reclamo, supresion o revocatoria (habeas data)."""
+        if not self.activo:
+            return None
+        return self.transport(
+            f"{self.base_url}/habeas",
+            method="POST",
+            headers=self._headers(),
+            payload={
+                "tipo": tipo,
+                "telefono": normalizar_telefono_co(telefono) if telefono else None,
+                "detalle": detalle,
+            },
         )
 
     def crear_incidencia(
