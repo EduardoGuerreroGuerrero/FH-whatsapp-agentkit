@@ -169,6 +169,15 @@ def obtener_mensaje_pago_pendiente() -> str:
     )
 
 
+def obtener_mensaje_pago_inconsistente() -> str:
+    """Frase exacta cuando llego un pago cerca de la hora del pedido pero el monto no coincide."""
+    return cargar_config_prompts().get(
+        "payment_followup_mismatch_message",
+        "Notamos una inconsistencia en tu pago 🧐 Uno de nuestros asesores se va a comunicar "
+        "contigo para revisarlo. Ya quedo marcado en el sistema para que lo revisen.",
+    )
+
+
 def obtener_mensaje_confirmacion_efectivo(valor_producto: str = "el valor de tus productos") -> str:
     """Frase exacta cuando el pedido queda completo y el pago es en efectivo/contraentrega."""
     return cargar_config_prompts().get(
@@ -388,6 +397,8 @@ _AFIRMACIONES_RESUMEN = {
     "de acuerdo",
     "ok",
     "vale",
+    "claro",
+    "claro que si",
 }
 
 _PALABRAS_AFIRMACION_INICIAL = {
@@ -401,6 +412,7 @@ _PALABRAS_AFIRMACION_INICIAL = {
     "exacto",
     "afirmativo",
     "confirmado",
+    "claro",
 }
 
 
@@ -435,6 +447,26 @@ def _se_espera_confirmacion_resumen(historial: list[dict]) -> bool:
     if ultimo["role"] != "assistant":
         return False
     prefijo = obtener_mensaje_resumen_intro().split("{detalle}")[0].strip()
+    return ultimo["content"].strip().startswith(prefijo)
+
+
+def _se_espera_confirmacion_transferencia(historial: list[dict]) -> bool:
+    """True si el ULTIMO mensaje del bot fue el aviso de 'quedamos atentos a tu transferencia'."""
+    if not historial:
+        return False
+    ultimo = historial[-1]
+    if ultimo["role"] != "assistant":
+        return False
+    # Ojo: obtener_mensaje_confirmacion_pago() ya aplica .format(valor=...), asi que aca se
+    # lee la plantilla cruda (sin formatear) para poder cortar justo antes de "{valor}".
+    plantilla = cargar_config_prompts().get(
+        "payment_confirmation_message",
+        "¡Perfecto! 📱 Quedamos atentos a tu transferencia a la llave 0093316659. Cuando la "
+        "hagas, cuentanos por aqui para confirmar tu pago (si puedes, comparte tambien la "
+        "captura 📸). ¡Gracias por tu compra! ✨\n\n"
+        "💰 Valor Total: {valor} + valor del domicilio, pendiente por confirmar.",
+    )
+    prefijo = plantilla.split("{valor}")[0].strip()
     return ultimo["content"].strip().startswith(prefijo)
 
 
@@ -613,7 +645,7 @@ async def _generar_respuesta_openrouter(mensaje: str, historial: list[dict]) -> 
     return texto
 
 
-async def _revisar_pago_pendiente(identidad: str) -> str | None:
+async def revisar_pago_pendiente(identidad: str) -> str | None:
     """
     Si el cliente tiene un pedido por transferencia ya enviado a preparar y pendiente de
     confirmar, revisa el correo de pagos Bre-B (bot-api -> pagos-correo) y arma la respuesta.
@@ -631,9 +663,13 @@ async def _revisar_pago_pendiente(identidad: str) -> str | None:
 
     # Red bloqueante (urllib): fuera del event loop.
     resultado = await asyncio.to_thread(pos.confirmar_pago, pendiente["order_id"], telefono=pendiente["telefono"])
-    if isinstance(resultado, dict) and resultado.get("pagado"):
+    if not isinstance(resultado, dict):
+        return obtener_mensaje_pago_pendiente()
+    if resultado.get("pagado"):
         await marcar_pedido_pago_confirmado(identidad)
         return obtener_mensaje_pago_confirmado()
+    if resultado.get("estado") == "inconsistente":
+        return obtener_mensaje_pago_inconsistente()
     return obtener_mensaje_pago_pendiente()
 
 
@@ -689,16 +725,22 @@ async def generar_respuesta_completa(
 
     # 1.7. El cliente avisa que ya pago la transferencia de un pedido que YA se envio a
     #      preparar (queda guardado en agent/memory.py al notificarlo). Se revisa el correo
-    #      de pagos Bre-B en vez de volver a pedir los datos del pedido. Si el bot esta a
-    #      mitad de tomar o de confirmar OTRO pedido (resumen pendiente o datos faltantes),
-    #      se deja pasar a esos pasos, que tienen prioridad.
+    #      de pagos Bre-B en vez de volver a pedir los datos del pedido. Dispara con frases
+    #      explicitas ("ya pague", "ya transferi") en cualquier momento, y tambien con un
+    #      "si"/"confirmo"/"claro" simple cuando el ULTIMO mensaje del bot fue el aviso de
+    #      "quedamos atentos a tu transferencia" (ver _se_espera_confirmacion_transferencia).
+    #      Si el bot esta a mitad de tomar o de confirmar OTRO pedido (resumen pendiente o
+    #      datos faltantes), se deja pasar a esos pasos, que tienen prioridad.
     if (
         identidad
-        and _es_confirmacion_pago(mensaje)
         and not _se_espera_confirmacion_resumen(historial)
         and not _se_pidieron_datos_faltantes(historial)
+        and (
+            _es_confirmacion_pago(mensaje)
+            or (_se_espera_confirmacion_transferencia(historial) and _es_confirmacion_resumen(mensaje))
+        )
     ):
-        respuesta_seguimiento = await _revisar_pago_pendiente(identidad)
+        respuesta_seguimiento = await revisar_pago_pendiente(identidad)
         if respuesta_seguimiento is not None:
             return respuesta_seguimiento, True, None
 

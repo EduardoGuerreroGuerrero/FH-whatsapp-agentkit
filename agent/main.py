@@ -20,6 +20,7 @@ from agent.brain import (
     generar_respuesta_completa,
     obtener_mensaje_error,
     obtener_mensaje_tipo_no_soportado,
+    revisar_pago_pendiente,
 )
 from agent.memory import (
     guardar_mensaje,
@@ -172,8 +173,17 @@ async def procesar_mensaje(msg: MensajeEntrante):
     async with _candados[msg.identidad]:
         try:
             pedido = None
-            if msg.tipo != "text":
-                # Audio, imagen, sticker, ubicacion: el modelo no los procesa, pero dejar al
+            if msg.tipo == "image":
+                # No se lee el contenido de la imagen (probablemente una captura del pago),
+                # pero sirve como la misma senal que un "ya pague" en texto: se revisa el
+                # correo de pagos Bre-B si hay un pedido por transferencia pendiente.
+                respuesta_imagen = await revisar_pago_pendiente(msg.identidad) if msg.identidad else None
+                if respuesta_imagen is not None:
+                    respuesta, es_respuesta_real = respuesta_imagen, True
+                else:
+                    respuesta, es_respuesta_real = obtener_mensaje_tipo_no_soportado(), False
+            elif msg.tipo != "text":
+                # Audio, sticker, ubicacion: el modelo no los procesa, pero dejar al
                 # cliente sin respuesta es peor que decirle que solo se lee texto.
                 respuesta, es_respuesta_real = obtener_mensaje_tipo_no_soportado(), False
             elif tipo_solicitud := detectar_solicitud(msg.texto):

@@ -250,6 +250,9 @@ class _PosFalso:
         self.llamadas.append((order_id, telefono))
         return self.resultado
 
+    def obtener_catalogo(self):
+        return None
+
 
 async def _memoria_de_prueba(monkeypatch, tmp_path, nombre):
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / nombre}")
@@ -312,3 +315,56 @@ async def test_ya_pague_sin_pedido_pendiente_sigue_el_flujo_normal(brain, monkey
     assert es_real is True
     assert pos.llamadas == []
     assert pedido is None  # aun falta el resumen antes de notificar al preparador
+
+
+async def test_ya_pague_con_pago_de_otro_monto_avisa_inconsistencia(brain, monkeypatch, tmp_path):
+    """bot-api devuelve estado='inconsistente' cuando llego un pago que no coincide en monto."""
+    memory = await _memoria_de_prueba(monkeypatch, tmp_path, "pago4.db")
+    await memory.registrar_pedido_pago_pendiente("cliente-4", "orden-789", "3001112222")
+
+    pos = _PosFalso({"pagado": False, "estado": "inconsistente"})
+    monkeypatch.setattr("agent.fruppy_api.obtener_pos_client", lambda: pos)
+
+    respuesta, es_real, pedido = await brain.generar_respuesta_completa("ya pague", [], "cliente-4")
+
+    assert es_real is True
+    assert pedido is None
+    assert respuesta == brain.obtener_mensaje_pago_inconsistente()
+    # Sigue pendiente: si el asesor confirma el pago manualmente, no hace falta volver
+    # a consultar, pero si el cliente insiste se puede volver a intentar.
+    assert await memory.obtener_pedido_pago_pendiente("cliente-4") is not None
+
+
+async def test_si_despues_del_aviso_de_transferencia_revisa_el_correo(brain, monkeypatch, tmp_path):
+    """Un 'si'/'confirmo'/'claro' simple, justo despues de 'quedamos atentos...', tambien dispara la revision."""
+    memory = await _memoria_de_prueba(monkeypatch, tmp_path, "pago5.db")
+    await memory.registrar_pedido_pago_pendiente("cliente-5", "orden-555", "3003334444")
+
+    pos = _PosFalso({"pagado": True})
+    monkeypatch.setattr("agent.fruppy_api.obtener_pos_client", lambda: pos)
+
+    aviso = brain.obtener_mensaje_confirmacion_pago("$15.000")
+    historial = [{"role": "assistant", "content": aviso}]
+
+    respuesta, es_real, pedido = await brain.generar_respuesta_completa("claro", historial, "cliente-5")
+
+    assert es_real is True
+    assert pedido is None
+    assert respuesta == brain.obtener_mensaje_pago_confirmado()
+    assert pos.llamadas == [("orden-555", "3003334444")]
+
+
+async def test_si_simple_sin_aviso_previo_no_dispara_la_revision(brain, monkeypatch, tmp_path):
+    """Un 'si' suelto que NO responde al aviso de transferencia no debe gastar la consulta al correo."""
+    memory = await _memoria_de_prueba(monkeypatch, tmp_path, "pago6.db")
+    await memory.registrar_pedido_pago_pendiente("cliente-6", "orden-666", "3005556666")
+
+    pos = _PosFalso({"pagado": True})
+    monkeypatch.setattr("agent.fruppy_api.obtener_pos_client", lambda: pos)
+    monkeypatch.setattr(brain, "esta_abierto", lambda: True)
+
+    historial = [{"role": "assistant", "content": "¿Te provoca algo mas?"}]
+
+    await brain.generar_respuesta_completa("si", historial, "cliente-6")
+
+    assert pos.llamadas == []
