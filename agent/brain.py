@@ -169,6 +169,15 @@ def obtener_mensaje_pago_pendiente() -> str:
     )
 
 
+def obtener_mensaje_pago_requiere_cotizacion() -> str:
+    """Frase exacta cuando ya vemos el pago pero falta cotizar el domicilio para cerrar el pedido."""
+    return cargar_config_prompts().get(
+        "payment_followup_cotizacion_message",
+        "¡Gracias! 💚 Ya vemos tu pago. Nos falta confirmar el valor del domicilio; en cuanto lo "
+        "tengamos, cerramos tu pedido y te avisamos.",
+    )
+
+
 def obtener_mensaje_pago_inconsistente() -> str:
     """Frase exacta cuando llego un pago cerca de la hora del pedido pero el monto no coincide."""
     return cargar_config_prompts().get(
@@ -670,6 +679,11 @@ async def revisar_pago_pendiente(identidad: str) -> str | None:
         return obtener_mensaje_pago_confirmado()
     if resultado.get("estado") == "inconsistente":
         return obtener_mensaje_pago_inconsistente()
+    if resultado.get("estado") == "requiere_cotizacion":
+        # El pago ya quedo asociado al pedido (bot-api), falta que el equipo cotice el
+        # domicilio para poder cerrarlo: no se marca confirmado todavia, para que un
+        # proximo "ya pague" vuelva a consultar si ya se cerro.
+        return obtener_mensaje_pago_requiere_cotizacion()
     return obtener_mensaje_pago_pendiente()
 
 

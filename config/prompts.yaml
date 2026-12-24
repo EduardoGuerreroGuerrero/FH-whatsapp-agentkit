@@ -187,6 +187,7 @@ payment_confirmation_message: "¡Perfecto! 📱 Quedamos atentos a tu transferen
 payment_followup_confirmed_message: "¡Listo! ✅ Ya confirmamos tu pago. Tu pedido entra directo a preparacion. ¡Gracias por tu compra! 🍦"
 payment_followup_pending_message: "Gracias por avisarnos 🙏 Aun no vemos la confirmacion del banco; apenas llegue seguimos con tu pedido. Si quieres, tambien puedes enviarnos la captura por aqui 📸."
 payment_followup_mismatch_message: "Notamos una inconsistencia en tu pago 🧐 Uno de nuestros asesores se va a comunicar contigo para revisarlo. Ya quedo marcado en el sistema para que lo revisen."
+payment_followup_cotizacion_message: "¡Gracias! 💚 Ya vemos tu pago. Nos falta confirmar el valor del domicilio; en cuanto lo tengamos, cerramos tu pedido y te avisamos."
 missing_fields_intro: "¡Ya casi! Para completar tu pedido me falta que me compartas: {campos}. 🙌"
 order_summary_intro: "📋 Este es tu pedido:\n{detalle}\n\n¿Confirmas que todo esta correcto? Responde *si* para confirmar o cuentame que hay que corregir.\n\n🔒 Al confirmar autorizas a Fruppy Helados a usar tus datos para gestionar tu pedido. Política: pos.fruppyhelados.com/privacidad"
 order_correction_prompt: "Cuentame que dato hay que corregir y te lo actualizo 🙏"

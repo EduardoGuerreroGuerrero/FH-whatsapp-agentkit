@@ -335,6 +335,24 @@ async def test_ya_pague_con_pago_de_otro_monto_avisa_inconsistencia(brain, monke
     assert await memory.obtener_pedido_pago_pendiente("cliente-4") is not None
 
 
+async def test_ya_pague_de_domicilio_sin_cotizar_avisa_que_falta_el_domicilio(brain, monkeypatch, tmp_path):
+    """bot-api asocia el pago pero no puede marcar pagado un domicilio sin cotizar."""
+    memory = await _memoria_de_prueba(monkeypatch, tmp_path, "pago7.db")
+    await memory.registrar_pedido_pago_pendiente("cliente-7", "orden-321", "3009998888")
+
+    pos = _PosFalso({"pagado": False, "estado": "requiere_cotizacion"})
+    monkeypatch.setattr("agent.fruppy_api.obtener_pos_client", lambda: pos)
+
+    respuesta, es_real, pedido = await brain.generar_respuesta_completa("ya pague", [], "cliente-7")
+
+    assert es_real is True
+    assert pedido is None
+    assert respuesta == brain.obtener_mensaje_pago_requiere_cotizacion()
+    # Sigue pendiente: cuando cotizen y verifiquen el pago en el POS, el proximo chequeo
+    # (bot-api ya ve estado_pago='pagado') lo marca confirmado.
+    assert await memory.obtener_pedido_pago_pendiente("cliente-7") is not None
+
+
 async def test_si_despues_del_aviso_de_transferencia_revisa_el_correo(brain, monkeypatch, tmp_path):
     """Un 'si'/'confirmo'/'claro' simple, justo despues de 'quedamos atentos...', tambien dispara la revision."""
     memory = await _memoria_de_prueba(monkeypatch, tmp_path, "pago5.db")
