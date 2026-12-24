@@ -40,7 +40,7 @@ def app_agente(monkeypatch, tmp_path):
         enviados.append((identidad, mensaje, contexto or {}))
         return True
 
-    async def responder_falso(mensaje, historial):
+    async def responder_falso(mensaje, historial, identidad=None):
         return f"respuesta a: {mensaje}", True, None
 
     monkeypatch.setattr(main.proveedor, "enviar_mensaje", enviar_falso)

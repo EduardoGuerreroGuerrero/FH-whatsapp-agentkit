@@ -25,7 +25,7 @@ logger = logging.getLogger("agentkit")
 # Claves del pedido y como pedirlas cuando faltan.
 CAMPOS_REQUERIDOS: dict[str, str] = {
     "pedido": "que producto(s) quieres y en que cantidad",
-    "medio_pago": "como vas a pagar (efectivo o transferencia/Nequi)",
+    "medio_pago": "como vas a pagar (efectivo contraentrega o transferencia a la llave)",
     "nombre": "tu nombre completo",
     "direccion": "la direccion de entrega",
     "telefono": "un numero de telefono de contacto",

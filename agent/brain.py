@@ -137,7 +137,7 @@ def obtener_mensaje_numero_pago() -> str:
     """Frase exacta cuando el cliente pide el numero de Nequi o llave."""
     return cargar_config_prompts().get(
         "payment_number_message",
-        "Nequi / llave: 3045686743. Cuando hagas el pago, confirmanos para que nuestro equipo revise la transaccion y te informe.",
+        "Nequi / llave: 0093316659. Cuando hagas el pago, confirmanos para que nuestro equipo revise la transaccion y te informe.",
     )
 
 
@@ -145,11 +145,28 @@ def obtener_mensaje_confirmacion_pago(valor_producto: str = "el valor de tus pro
     """Frase exacta cuando el pedido queda completo y el pago es por transferencia/Nequi."""
     return cargar_config_prompts().get(
         "payment_confirmation_message",
-        "¡Perfecto! 📱 Nuestro equipo revisara la transaccion y te informaremos cuanto antes. "
-        "¡Gracias por tu compra! ✨\n\n"
-        "💰 Valor Total: {valor} + valor del domicilio, pendiente por confirmar. Asi uno de "
-        "nuestros asesores se comunicara contigo para cerrar la venta.",
+        "¡Perfecto! 📱 Quedamos atentos a tu transferencia a la llave 0093316659. Cuando la "
+        "hagas, cuentanos por aqui para confirmar tu pago (si puedes, comparte tambien la "
+        "captura 📸). ¡Gracias por tu compra! ✨\n\n"
+        "💰 Valor Total: {valor} + valor del domicilio, pendiente por confirmar.",
     ).format(valor=valor_producto)
+
+
+def obtener_mensaje_pago_confirmado() -> str:
+    """Frase exacta cuando se confirma, por el correo de pagos Bre-B, un pedido ya enviado a preparar."""
+    return cargar_config_prompts().get(
+        "payment_followup_confirmed_message",
+        "¡Listo! ✅ Ya confirmamos tu pago. Tu pedido entra directo a preparacion. ¡Gracias por tu compra! 🍦",
+    )
+
+
+def obtener_mensaje_pago_pendiente() -> str:
+    """Frase exacta cuando el cliente avisa que ya pago pero aun no llega la confirmacion del banco."""
+    return cargar_config_prompts().get(
+        "payment_followup_pending_message",
+        "Gracias por avisarnos 🙏 Aun no vemos la confirmacion del banco; apenas llegue "
+        "seguimos con tu pedido. Si quieres, tambien puedes enviarnos la captura por aqui 📸.",
+    )
 
 
 def obtener_mensaje_confirmacion_efectivo(valor_producto: str = "el valor de tus productos") -> str:
@@ -596,7 +613,31 @@ async def _generar_respuesta_openrouter(mensaje: str, historial: list[dict]) -> 
     return texto
 
 
-async def generar_respuesta(mensaje: str, historial: list[dict]) -> tuple[str, bool]:
+async def _revisar_pago_pendiente(identidad: str) -> str | None:
+    """
+    Si el cliente tiene un pedido por transferencia ya enviado a preparar y pendiente de
+    confirmar, revisa el correo de pagos Bre-B (bot-api -> pagos-correo) y arma la respuesta.
+    Devuelve None si no hay nada pendiente (se sigue el flujo normal de toma de pedido).
+    """
+    from agent.fruppy_api import obtener_pos_client
+    from agent.memory import marcar_pedido_pago_confirmado, obtener_pedido_pago_pendiente
+
+    pos = obtener_pos_client()
+    if not pos.activo:
+        return None
+    pendiente = await obtener_pedido_pago_pendiente(identidad)
+    if not pendiente:
+        return None
+
+    # Red bloqueante (urllib): fuera del event loop.
+    resultado = await asyncio.to_thread(pos.confirmar_pago, pendiente["order_id"], telefono=pendiente["telefono"])
+    if isinstance(resultado, dict) and resultado.get("pagado"):
+        await marcar_pedido_pago_confirmado(identidad)
+        return obtener_mensaje_pago_confirmado()
+    return obtener_mensaje_pago_pendiente()
+
+
+async def generar_respuesta(mensaje: str, historial: list[dict], identidad: str | None = None) -> tuple[str, bool]:
     """
     Genera una respuesta con Gemini.
 
@@ -606,12 +647,12 @@ async def generar_respuesta(mensaje: str, historial: list[dict]) -> tuple[str, b
     Returns:
         (texto, es_respuesta_real)
     """
-    texto, es_respuesta_real, _pedido = await generar_respuesta_completa(mensaje, historial)
+    texto, es_respuesta_real, _pedido = await generar_respuesta_completa(mensaje, historial, identidad)
     return texto, es_respuesta_real
 
 
 async def generar_respuesta_completa(
-    mensaje: str, historial: list[dict]
+    mensaje: str, historial: list[dict], identidad: str | None = None
 ) -> tuple[str, bool, dict | None]:
     """
     Genera una respuesta con Gemini.
@@ -645,6 +686,21 @@ async def generar_respuesta_completa(
     if _es_tema_interno(mensaje):
         logger.warning("Mensaje con tema interno del negocio; se responde con la frase fija de seguridad")
         return obtener_mensaje_tema_interno(), True, None
+
+    # 1.7. El cliente avisa que ya pago la transferencia de un pedido que YA se envio a
+    #      preparar (queda guardado en agent/memory.py al notificarlo). Se revisa el correo
+    #      de pagos Bre-B en vez de volver a pedir los datos del pedido. Si el bot esta a
+    #      mitad de tomar o de confirmar OTRO pedido (resumen pendiente o datos faltantes),
+    #      se deja pasar a esos pasos, que tienen prioridad.
+    if (
+        identidad
+        and _es_confirmacion_pago(mensaje)
+        and not _se_espera_confirmacion_resumen(historial)
+        and not _se_pidieron_datos_faltantes(historial)
+    ):
+        respuesta_seguimiento = await _revisar_pago_pendiente(identidad)
+        if respuesta_seguimiento is not None:
+            return respuesta_seguimiento, True, None
 
     # 2. El cliente esta respondiendo al RESUMEN del pedido que se le mando a confirmar
     #    (ver paso 3). Aca es donde se decide si ya se le avisa al preparador: nunca antes.

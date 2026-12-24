@@ -138,7 +138,7 @@ async def test_cliente_confirma_el_resumen_transferencia_usa_mensaje_de_transfer
 
     assert es_real is True
     assert pedido == PEDIDO_COMPLETO_TRANSFERENCIA
-    assert "Nuestro equipo revisara la transaccion" in respuesta
+    assert "0093316659" in respuesta
     assert "$15.000" in respuesta
     assert "valor del domicilio" in respuesta.lower()
 
@@ -216,7 +216,7 @@ async def test_dame_el_numero_de_nequi_no_entra_al_flujo_de_pedido(brain, monkey
     )
 
     assert pedido is None
-    assert "3045686743" in respuesta
+    assert "0093316659" in respuesta
 
 
 async def test_memoria_dedup_no_repite_el_mismo_pedido(monkeypatch, tmp_path):
@@ -236,3 +236,79 @@ async def test_memoria_dedup_no_repite_el_mismo_pedido(monkeypatch, tmp_path):
 
     otro_resumen = '{"nombre": "Otro"}'
     assert await memory.pedido_ya_notificado("cliente-1", otro_resumen) is False
+
+
+class _PosFalso:
+    """Simula FruppyPosClient.confirmar_pago sin llamar a la red."""
+
+    def __init__(self, resultado):
+        self.activo = True
+        self.resultado = resultado
+        self.llamadas = []
+
+    def confirmar_pago(self, order_id, *, telefono):
+        self.llamadas.append((order_id, telefono))
+        return self.resultado
+
+
+async def _memoria_de_prueba(monkeypatch, tmp_path, nombre):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{tmp_path / nombre}")
+    import importlib
+
+    import agent.memory as memory
+
+    importlib.reload(memory)
+    await memory.inicializar_db()
+    return memory
+
+
+async def test_ya_pague_confirma_pago_cuando_llega_el_correo(brain, monkeypatch, tmp_path):
+    """'ya pague' de un pedido ya enviado a preparar consulta el correo y confirma el pago."""
+    memory = await _memoria_de_prueba(monkeypatch, tmp_path, "pago1.db")
+    await memory.registrar_pedido_pago_pendiente("cliente-1", "orden-123", "3001234567")
+
+    pos = _PosFalso({"pagado": True})
+    monkeypatch.setattr("agent.fruppy_api.obtener_pos_client", lambda: pos)
+
+    respuesta, es_real, pedido = await brain.generar_respuesta_completa("ya pague", [], "cliente-1")
+
+    assert es_real is True
+    assert pedido is None
+    assert respuesta == brain.obtener_mensaje_pago_confirmado()
+    assert pos.llamadas == [("orden-123", "3001234567")]
+    assert await memory.obtener_pedido_pago_pendiente("cliente-1") is None
+
+
+async def test_ya_pague_avisa_que_aun_no_llega_el_correo(brain, monkeypatch, tmp_path):
+    memory = await _memoria_de_prueba(monkeypatch, tmp_path, "pago2.db")
+    await memory.registrar_pedido_pago_pendiente("cliente-2", "orden-456", "3007654321")
+
+    pos = _PosFalso({"pagado": False})
+    monkeypatch.setattr("agent.fruppy_api.obtener_pos_client", lambda: pos)
+
+    respuesta, es_real, pedido = await brain.generar_respuesta_completa("ya transferi", [], "cliente-2")
+
+    assert es_real is True
+    assert pedido is None
+    assert respuesta == brain.obtener_mensaje_pago_pendiente()
+    # Sigue pendiente: el cliente puede volver a avisar y se vuelve a consultar.
+    assert await memory.obtener_pedido_pago_pendiente("cliente-2") is not None
+
+
+async def test_ya_pague_sin_pedido_pendiente_sigue_el_flujo_normal(brain, monkeypatch, tmp_path):
+    """Sin un pedido por transferencia pendiente, 'ya pague' sigue el flujo normal de pedido."""
+    await _memoria_de_prueba(monkeypatch, tmp_path, "pago3.db")
+
+    pos = _PosFalso({"pagado": True})
+    monkeypatch.setattr("agent.fruppy_api.obtener_pos_client", lambda: pos)
+
+    async def _completo(mensaje, historial):
+        return PEDIDO_COMPLETO_TRANSFERENCIA
+
+    monkeypatch.setattr("agent.pedidos.extraer_datos_pedido", _completo)
+
+    respuesta, es_real, pedido = await brain.generar_respuesta_completa("ya pague", [], "cliente-3")
+
+    assert es_real is True
+    assert pos.llamadas == []
+    assert pedido is None  # aun falta el resumen antes de notificar al preparador

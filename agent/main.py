@@ -30,6 +30,7 @@ from agent.memory import (
     marcar_pedido_notificado,
     obtener_historial,
     pedido_ya_notificado,
+    registrar_pedido_pago_pendiente,
     vincular_identidad,
 )
 from agent.datos_personales import detectar_solicitud, respuesta_para
@@ -182,7 +183,7 @@ async def procesar_mensaje(msg: MensajeEntrante):
             else:
                 historial = await obtener_historial(msg.identidad)
                 respuesta, es_respuesta_real, pedido = await generar_respuesta_completa(
-                    msg.texto, historial
+                    msg.texto, historial, msg.identidad
                 )
 
             enviado = await proveedor.enviar_mensaje(msg.identidad, respuesta, msg.contexto)
@@ -243,6 +244,11 @@ async def registrar_y_notificar_pedido(msg: MensajeEntrante, pedido: dict):
             res_pos.get("numero"),
             res_pos.get("id"),
         )
+        medio_pago = (pedido.get("medio_pago") or "").lower()
+        es_transferencia = "transfer" in medio_pago or "nequi" in medio_pago or "llave" in medio_pago
+        tel = pedido.get("telefono") or msg.telefono
+        if es_transferencia and res_pos.get("id") and tel:
+            await registrar_pedido_pago_pendiente(msg.identidad, str(res_pos["id"]), tel)
         estado = await asyncio.to_thread(obtener_pos_client().estado_tienda)
         if isinstance(estado, dict) and estado.get("agente_en_linea"):
             await marcar_pedido_notificado(msg.identidad, resumen)

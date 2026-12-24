@@ -16,7 +16,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from dotenv import load_dotenv
-from sqlalchemy import DateTime, Integer, String, Text, delete, select, update
+from sqlalchemy import Boolean, DateTime, Integer, String, Text, delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -131,6 +131,24 @@ class PedidoNotificado(Base):
     notificado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora)
 
 
+class PedidoPagoPendiente(Base):
+    """
+    Ultimo pedido por transferencia de cada cliente que aun no se confirma contra el correo
+    de pagos Bre-B (ver agent/fruppy_api.py -> FruppyPosClient.confirmar_pago).
+
+    Sirve para saber a que pedido se refiere el cliente cuando mas tarde escribe "ya pague":
+    no hace falta volver a pedirle los datos del pedido, solo revisar el correo.
+    """
+
+    __tablename__ = "pedidos_pago_pendiente"
+
+    identidad: Mapped[str] = mapped_column(String(140), primary_key=True)
+    order_id: Mapped[str] = mapped_column(String(36))
+    telefono: Mapped[str] = mapped_column(String(32))
+    pagado: Mapped[bool] = mapped_column(Boolean, default=False)
+    creado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=ahora)
+
+
 async def inicializar_db():
     """Crea las tablas si no existen y ajusta las columnas que cambiaron de tamano."""
     async with engine.begin() as conn:
@@ -237,6 +255,42 @@ async def marcar_pedido_notificado(identidad: str, resumen: str):
             existente.resumen = resumen
             existente.notificado_en = ahora()
         await session.commit()
+
+
+async def registrar_pedido_pago_pendiente(identidad: str, order_id: str, telefono: str):
+    """Guarda (o reemplaza) el pedido por transferencia pendiente de confirmar de un cliente."""
+    async with async_session() as session:
+        existente = await session.get(PedidoPagoPendiente, identidad)
+        if existente is None:
+            session.add(
+                PedidoPagoPendiente(
+                    identidad=identidad, order_id=order_id, telefono=telefono, pagado=False, creado_en=ahora()
+                )
+            )
+        else:
+            existente.order_id = order_id
+            existente.telefono = telefono
+            existente.pagado = False
+            existente.creado_en = ahora()
+        await session.commit()
+
+
+async def obtener_pedido_pago_pendiente(identidad: str) -> dict | None:
+    """El ultimo pedido por transferencia de este cliente que aun no se confirma, o None."""
+    async with async_session() as session:
+        existente = await session.get(PedidoPagoPendiente, identidad)
+        if existente is None or existente.pagado:
+            return None
+        return {"order_id": existente.order_id, "telefono": existente.telefono}
+
+
+async def marcar_pedido_pago_confirmado(identidad: str):
+    """Marca el pedido pendiente de este cliente como ya confirmado (no se vuelve a consultar)."""
+    async with async_session() as session:
+        existente = await session.get(PedidoPagoPendiente, identidad)
+        if existente is not None:
+            existente.pagado = True
+            await session.commit()
 
 
 async def guardar_mensaje(identidad: str, role: str, content: str):

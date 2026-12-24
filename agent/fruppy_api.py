@@ -175,6 +175,25 @@ class FruppyPosClient:
             payload={"telefono": normalizar_telefono_co(telefono) or telefono, "comprobante_url": comprobante_url},
         )
 
+    def confirmar_pago(self, order_id: str, *, telefono: str) -> dict[str, Any] | None:
+        """
+        Avisa al POS que el cliente dice haber pagado: el servidor revisa el correo de pagos
+        Bre-B y, si hay un solo pago sin asociar por el mismo monto del pedido, lo asocia y
+        marca el pedido como pagado. Devuelve {"pagado": bool}, o None si la API esta apagada
+        o la llamada falla (el pedido queda para revision manual en Caja/Pedidos).
+        """
+        if not self.activo:
+            return None
+        try:
+            return self.transport(
+                f"{self.base_url}/orders/{urllib.parse.quote(order_id)}/confirmar-pago",
+                method="POST",
+                headers=self._headers(),
+                payload={"telefono": normalizar_telefono_co(telefono) or telefono},
+            )
+        except Exception:
+            return None
+
     def registrar_consentimiento(
         self, *, telefono: str, consentimientos: dict[str, bool], evidencia: dict[str, Any] | None = None
     ) -> dict[str, Any] | None:
