@@ -198,6 +198,18 @@ def obtener_mensaje_confirmacion_efectivo(valor_producto: str = "el valor de tus
     ).format(valor=valor_producto)
 
 
+def obtener_mensaje_confirmacion_recoger(es_transferencia: bool, valor_producto: str) -> str:
+    """Confirmacion de un pedido que el cliente recoge: mismo inicio, sin domicilio."""
+    config = cargar_config_prompts()
+    recoger = config.get("pickup_message", "Te esperamos en la Carrera 21 No. 47D-131, barrio El Carmen. 🍦")
+    if es_transferencia:
+        # Conserva el inicio exacto que reconoce _se_espera_confirmacion_transferencia.
+        inicio = config["payment_confirmation_message"].split("{valor}")[0]
+        return f"{inicio}{valor_producto}\n📍 {recoger}"
+    inicio = config.get("pickup_cash_message", "¡Perfecto! ✅ Ya tengo todo tu pedido. ¡Gracias por tu compra! ✨")
+    return f"{inicio}\n\n💰 Valor Total: {valor_producto}\n📍 {recoger}"
+
+
 def obtener_mensaje_faltantes_intro() -> str:
     """Plantilla (con placeholder {campos}) para pedir los datos que faltan del pedido."""
     return cargar_config_prompts().get(
@@ -717,6 +729,20 @@ async def generar_respuesta_completa(
     if not mensaje or len(mensaje.strip()) < 2:
         return obtener_mensaje_fallback(), False, None
 
+    # 0. Pedido armado en la pagina web: trae todos los datos y abre con "Hola", asi que va
+    #    antes del saludo. Se le muestra el resumen para que lo confirme.
+    from agent.pedido_web import interpretar_pedido_web, pedido_web_del_historial
+
+    if pedido_web := interpretar_pedido_web(mensaje):
+        from agent.pedidos import campos_faltantes, construir_resumen_para_cliente, mensaje_pidiendo_faltantes
+
+        if not esta_abierto():
+            return obtener_mensaje_fuera_de_horario(), False, None
+        faltantes = campos_faltantes(pedido_web)
+        if faltantes:
+            return mensaje_pidiendo_faltantes(faltantes), True, None
+        return construir_resumen_para_cliente(pedido_web), True, None
+
     # 1. Saludos: respuesta fija exacta, sin gastar llamada al LLM. Si es el primer
     #    mensaje de la conversacion y abre con un saludo (el texto predeterminado del
     #    link wa.me, "Hola Fruppy Helados, quiero hacer un pedido", o cualquier
@@ -765,13 +791,14 @@ async def generar_respuesta_completa(
             campos_faltantes,
             construir_resumen_para_cliente,
             cotizar_pedido_en_pos,
+            es_recoger,
             extraer_datos_pedido,
             mensaje_pidiendo_faltantes,
             texto_valor_producto,
         )
 
         if _es_confirmacion_resumen(mensaje):
-            pedido = await extraer_datos_pedido(mensaje, historial)
+            pedido = pedido_web_del_historial(historial) or await extraer_datos_pedido(mensaje, historial)
             faltantes = campos_faltantes(pedido)
             if faltantes:
                 # Muy raro (el resumen ya tenia todo), pero por seguridad no se notifica
@@ -788,6 +815,8 @@ async def generar_respuesta_completa(
                 if es_transferencia
                 else obtener_mensaje_confirmacion_efectivo(valor_producto)
             )
+            if es_recoger(pedido):
+                texto_confirmacion = obtener_mensaje_confirmacion_recoger(es_transferencia, valor_producto)
             logger.info(f"Cliente confirmo el resumen, se notificara al preparador: {pedido}")
             return texto_confirmacion, True, pedido
 

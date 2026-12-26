@@ -437,6 +437,9 @@ def normalizar_items_extraidos(
         }
         if sabores_ids:
             entrada["sabores"] = sabores_ids
+        elif item.get("sabores"):
+            # Los jugos no llevan bolas: la fruta va como nota y sale en la comanda.
+            entrada["notas"] = f"Sabor: {', '.join(str(s).strip() for s in item['sabores'])}"
         resueltos.append(entrada)
     return resueltos
 
@@ -521,4 +524,7 @@ def formatear_catalogo_para_prompt(catalogo: dict[str, Any] | None) -> str:
         nombres = ", ".join(str(s.get("nombre")) for s in sabores if s.get("nombre"))
         if nombres:
             lineas.append(f"Sabores disponibles hoy: {nombres}")
+    ajustes = {s.get("clave"): s.get("valor") for s in catalogo.get("settings") or []}
+    for sku, frutas in (ajustes.get("negocio.jugos_sabores") or {}).items():
+        lineas.append(f"Sabores para {sku}: {', '.join(frutas)}")
     return "\n".join(lineas)

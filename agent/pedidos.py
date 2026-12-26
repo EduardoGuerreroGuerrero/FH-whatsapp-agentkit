@@ -43,11 +43,12 @@ sin texto adicional, sin markdown, sin explicaciones:
   "nombre": "nombre completo del cliente, o null si no lo dio",
   "direccion": "direccion de entrega, o null si no la dio",
   "telefono": "numero de telefono de contacto, o null si no lo dio",
+  "tipo": "recoger si el cliente dijo que recoge el pedido en el local, si no domicilio",
   "valor_producto": numero entero (pesos colombianos, sin puntos ni simbolo de pesos) con la
     suma del valor de los productos pedidos, calculado con el menu de abajo, o null si no se
     puede calcular,
   "items": lista opcional de objetos [{{"sku": "SKU_DEL_MENU", "cantidad": 1, "sabores": ["nombre sabor"]}}]
-    cuando el menu incluya SKUs; si no hay SKUs, []
+    cuando el menu incluya SKUs; si no hay SKUs, []. En los jugos, "sabores" lleva la fruta
 }}
 
 Menu y precios del negocio (usalo unicamente para calcular "valor_producto"):
@@ -159,10 +160,16 @@ async def extraer_datos_pedido(mensaje: str, historial: list[dict]) -> dict:
     return datos
 
 
+def es_recoger(pedido: dict) -> bool:
+    return str(pedido.get("tipo") or "").lower().startswith("recog")
+
+
 def campos_faltantes(pedido: dict) -> list[str]:
     """Claves de CAMPOS_REQUERIDOS que no vinieron (o vinieron vacias) en el pedido."""
     faltantes = []
     for clave in CAMPOS_REQUERIDOS:
+        if clave in {"direccion", "barrio"} and es_recoger(pedido):
+            continue
         valor = pedido.get(clave)
         if valor is None or str(valor).strip().lower() in _VALORES_VACIOS:
             faltantes.append(clave)
@@ -177,6 +184,13 @@ def mensaje_pidiendo_faltantes(faltantes: list[str]) -> str:
     return obtener_mensaje_faltantes_intro().format(campos=lista)
 
 
+def texto_direccion(pedido: dict) -> str:
+    """Direccion de entrega con el barrio, si lo dio."""
+    if es_recoger(pedido):
+        return "Recoge en el local"
+    return ", ".join(str(p) for p in (pedido.get("direccion") or "?", pedido.get("barrio")) if p)
+
+
 def construir_resumen_para_cliente(pedido: dict) -> str:
     """
     Arma el resumen que se le manda AL CLIENTE para que confirme sus datos antes de
@@ -188,7 +202,7 @@ def construir_resumen_para_cliente(pedido: dict) -> str:
         f"🛍️ Pedido: {pedido.get('pedido', '?')}\n"
         f"💳 Medio de pago: {pedido.get('medio_pago', '?')}\n"
         f"🙍 Nombre: {pedido.get('nombre', '?')}\n"
-        f"📍 Direccion: {pedido.get('direccion', '?')}\n"
+        f"📍 {'Recoge en el local' if es_recoger(pedido) else 'Direccion: ' + texto_direccion(pedido)}\n"
         f"📞 Telefono: {pedido.get('telefono', '?')}"
     )
     return obtener_mensaje_resumen_intro().format(detalle=detalle)
@@ -206,7 +220,7 @@ def construir_texto_notificacion(pedido: dict, telefono_cliente: str | None) -> 
         "🛒 Nuevo pedido confirmado\n\n"
         f"Cliente: {pedido.get('nombre', '?')}\n"
         f"Telefono: {telefono}\n"
-        f"Direccion: {pedido.get('direccion', '?')}\n"
+        f"Direccion: {texto_direccion(pedido)}\n"
         f"Pedido: {pedido.get('pedido', '?')}\n"
         f"Medio de pago: {pedido.get('medio_pago', '?')}"
     )
@@ -251,7 +265,7 @@ def cotizar_pedido_en_pos(pedido: dict, client=None) -> tuple[list[dict] | None,
         return None, None
 
     try:
-        cotizacion = pos.cotizar(items, canal="whatsapp", tipo="domicilio")
+        cotizacion = pos.cotizar(items, canal="whatsapp", tipo="recoger" if es_recoger(pedido) else "domicilio")
         if isinstance(cotizacion, dict):
             subtotal = cotizacion.get("subtotal") or cotizacion.get("total")
             if subtotal is not None:
@@ -312,10 +326,11 @@ def enviar_pedido_confirmado_al_pos(
 
         res = pos.crear_pedido(
             items=items,
-            tipo="domicilio",
+            tipo="recoger" if es_recoger(pedido) else "domicilio",
             cliente_nombre=pedido.get("nombre"),
             cliente_telefono=tel,
-            direccion=pedido.get("direccion"),
+            direccion=None if es_recoger(pedido) else pedido.get("direccion"),
+            barrio=pedido.get("barrio"),
             notas=notas,
             idempotency_key=idem_key,
             # Autorización de datos (Ley 1581) que el cliente dio al confirmar el resumen.
