@@ -102,6 +102,7 @@ async def health_check():
     return {
         "status": "ok" if estado_proveedor["ok"] else "degradado",
         "service": "agentkit",
+        "version": os.getenv("RENDER_GIT_COMMIT", "")[:7] or None,
         "proveedor": proveedor.__class__.__name__ if proveedor else None,
         "conexion": estado_proveedor,
     }

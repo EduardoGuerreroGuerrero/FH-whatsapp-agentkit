@@ -51,12 +51,12 @@ def test_construir_texto_notificacion_efectivo_sin_nota_extra(pedidos):
     texto = pedidos.construir_texto_notificacion(PEDIDO_COMPLETO_EFECTIVO, "3001234567")
     assert "Juan Perez" in texto
     assert "banana split" in texto
-    assert "confirmar que el Nequi" not in texto
+    assert "confirmar que el pago" not in texto
 
 
 def test_construir_texto_notificacion_transferencia_agrega_nota(pedidos):
     texto = pedidos.construir_texto_notificacion(PEDIDO_COMPLETO_TRANSFERENCIA, "3001234567")
-    assert "confirmar que el Nequi fue recibido" in texto
+    assert "confirmar que el pago a la llave fue recibido" in texto
 
 
 def test_formatear_pesos_usa_puntos_como_separador(pedidos):

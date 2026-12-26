@@ -134,15 +134,15 @@ def obtener_mensaje_fuera_de_horario() -> str:
 
 
 def obtener_mensaje_numero_pago() -> str:
-    """Frase exacta cuando el cliente pide el numero de Nequi o llave."""
+    """Frase exacta cuando el cliente pide el numero para pagar."""
     return cargar_config_prompts().get(
         "payment_number_message",
-        "Nequi / llave: 0093316659. Cuando hagas el pago, confirmanos para que nuestro equipo revise la transaccion y te informe.",
+        "Llave: 0093316659. Cuando hagas el pago, confirmanos para que nuestro equipo revise la transaccion y te informe.",
     )
 
 
 def obtener_mensaje_confirmacion_pago(valor_producto: str = "el valor de tus productos") -> str:
-    """Frase exacta cuando el pedido queda completo y el pago es por transferencia/Nequi."""
+    """Frase exacta cuando el pedido queda completo y el pago es por transferencia a la llave."""
     return cargar_config_prompts().get(
         "payment_confirmation_message",
         "¡Perfecto! 📱 Quedamos atentos a tu transferencia a la llave 0093316659. Cuando la "
@@ -808,7 +808,7 @@ async def generar_respuesta_completa(
             # Red bloqueante (urllib): fuera del event loop.
             await asyncio.to_thread(cotizar_pedido_en_pos, pedido)
             medio_pago = (pedido.get("medio_pago") or "").lower()
-            es_transferencia = "transfer" in medio_pago or "nequi" in medio_pago
+            es_transferencia = "transfer" in medio_pago or "nequi" in medio_pago or "llave" in medio_pago
             valor_producto = texto_valor_producto(pedido)
             texto_confirmacion = (
                 obtener_mensaje_confirmacion_pago(valor_producto)

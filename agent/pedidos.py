@@ -39,7 +39,7 @@ sin texto adicional, sin markdown, sin explicaciones:
 
 {{
   "pedido": "productos y cantidades que pidio el cliente, o null si no se sabe",
-  "medio_pago": "efectivo o transferencia/nequi, o null si no lo ha dicho",
+  "medio_pago": "efectivo contraentrega, o transferencia a la llave (tambien si nombra un banco o billetera), o null si no lo ha dicho",
   "nombre": "nombre completo del cliente, o null si no lo dio",
   "direccion": "direccion de entrega, o null si no la dio",
   "telefono": "numero de telefono de contacto, o null si no lo dio",
@@ -210,7 +210,7 @@ def construir_resumen_para_cliente(pedido: dict) -> str:
 
 def _es_pago_por_transferencia(medio_pago: str | None) -> bool:
     medio_pago = (medio_pago or "").lower()
-    return "transfer" in medio_pago or "nequi" in medio_pago
+    return "transfer" in medio_pago or "nequi" in medio_pago or "llave" in medio_pago
 
 
 def construir_texto_notificacion(pedido: dict, telefono_cliente: str | None) -> str:
@@ -226,7 +226,7 @@ def construir_texto_notificacion(pedido: dict, telefono_cliente: str | None) -> 
     )
     if _es_pago_por_transferencia(pedido.get("medio_pago")):
         texto += (
-            "\n\n⚠️ Pago por transferencia — confirmar que el Nequi fue recibido antes de despachar."
+            "\n\n⚠️ Pago por transferencia — confirmar que el pago a la llave fue recibido antes de despachar."
         )
     return texto
 

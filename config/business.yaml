@@ -21,7 +21,6 @@ negocio:
       - "Rappi"
     pagos:
       - "Efectivo"
-      - "Nequi"
       - "Llave"
 
 agente:

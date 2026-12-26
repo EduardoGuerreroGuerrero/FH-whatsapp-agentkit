@@ -115,6 +115,13 @@ async def test_fuera_de_horario_no_toma_el_pedido(brain, monkeypatch):
     assert texto == brain.obtener_mensaje_fuera_de_horario() and pedido is None
 
 
+def test_el_bot_solo_ofrece_efectivo_y_llave(brain):
+    config = brain.cargar_config_prompts()
+    assert not [clave for clave, texto in config.items() if "nequi" in str(texto).lower()]
+    assert brain.obtener_mensaje_numero_pago().startswith("Llave: 0093316659")
+    assert "47D-131" in brain.cargar_system_prompt()
+
+
 def test_otros_mensajes_no_son_pedidos_web():
     from agent.pedido_web import interpretar_pedido_web
 
