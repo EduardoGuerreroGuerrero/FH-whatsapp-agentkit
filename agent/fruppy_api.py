@@ -372,7 +372,7 @@ def _extraer_sabores(segmento: str, sabores: list[dict[str, Any]], bolas: int) -
     if not ids:
         return []
     if len(ids) < bolas:
-        ids.extend([ids[-1]] * (bolas - len(ids)))
+        ids = [ids[i % len(ids)] for i in range(bolas)]
     return ids[:bolas]
 
 
@@ -424,7 +424,7 @@ def normalizar_items_extraidos(
                 if sid:
                     sabores_ids.append(sid)
         if bolas > 0 and sabores_ids and len(sabores_ids) < bolas:
-            sabores_ids.extend([sabores_ids[-1]] * (bolas - len(sabores_ids)))
+            sabores_ids = [sabores_ids[i % len(sabores_ids)] for i in range(bolas)]
         if bolas > 0:
             sabores_ids = sabores_ids[:bolas]
             if len(sabores_ids) != bolas:

@@ -32,6 +32,7 @@ CATALOGO = {
     "productos": [
         {"id": "p-doble", "sku": "HEL-DOBLE", "nombre": "Cono doble sabor", "precio_base": 7000, "bolas": 2},
         {"id": "p-agua", "sku": "JUG-AGUA", "nombre": "Jugo en agua", "precio_base": 5400, "bolas": 0},
+        {"id": "p-litro", "sku": "HEL-LIBRA", "nombre": "Litro de helado", "precio_base": 18500, "bolas": 5},
         {"id": "p-mega", "sku": "PAR-MEGA", "nombre": "Mega Parfait", "precio_base": 20000, "bolas": 0},
     ],
     "sabores": [{"id": "s-fresa", "nombre": "Fresa"}, {"id": "s-mora", "nombre": "Mora"}],
@@ -107,6 +108,16 @@ async def test_recoger_en_el_local_no_pide_direccion_ni_cobra_domicilio(brain):
     pos = FakePos()
     enviar_pedido_confirmado_al_pos(pedido, client=pos)
     assert pos.pedidos[0]["tipo"] == "recoger" and pos.pedidos[0]["direccion"] is None
+
+
+@pytest.mark.parametrize(
+    "sabores, esperado",
+    [("Fresa", ["s-fresa"] * 5), ("Fresa, Mora", ["s-fresa", "s-mora", "s-fresa", "s-mora", "s-fresa"])],
+)
+async def test_litro_con_menos_sabores_que_bolas(brain, sabores, esperado):
+    mensaje = RECOGER.replace("1 x Mega Parfait", f"1 x Litro de helado (sabores: {sabores})")
+    _, _, pedido = await _confirmar(brain, mensaje)
+    assert pedido["items_pos"][0]["sabores"] == esperado
 
 
 async def test_fuera_de_horario_no_toma_el_pedido(brain, monkeypatch):

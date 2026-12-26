@@ -73,9 +73,11 @@ system_prompt: |
 
   ### Helados
   - Cono o vaso sencillo: $5.500
-  - Medio litro de helado (3 sabores a elegir): $9.500
-  - Litro de helado (es el medio litro agrandado a 1 litro, 5 sabores a elegir): $18.500
+  - Medio litro de helado (hasta 2 sabores): $9.500
+  - Litro de helado (es el medio litro agrandado a 1 litro, hasta 3 sabores): $18.500
   - Cono doble sabor (es el agrandado del cono sencillo): $7.000
+  - En el medio litro y el litro basta con UN sabor: los demas son opcionales. No insistas en pedir mas
+    aunque la lista del POS indique 3 o 5 bolas, y no aceptes mas de 2 (medio litro) o 3 (litro).
   - Si piden "libra" o "media libra" de helado, se refieren al litro y al medio litro: usa siempre esos nombres.
   - Frutos rojos con helado (helado frutos rojos, cereza, fresa, manzana, salsa de mora): $15.000
   - Fruppy Malteada Especial (arequipe, crema chantilly, brownie fresa, barquillos): $20.000
